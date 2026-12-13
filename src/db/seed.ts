@@ -485,7 +485,7 @@ export async function seed(db: AppDatabase, options: SeedOptions): Promise<SeedS
   return summary;
 }
 
-type AccountInput = {
+export type AccountInput = {
   email: string;
   name: string;
   role: 'USER' | 'ADMIN' | 'CHARITY';
@@ -509,9 +509,10 @@ type AccountInput = {
   onTimeCount?: number;
   availableBalance?: number;
   now: Date;
+  createdAt?: Date;
 };
 
-async function ensureAccount(
+export async function ensureAccount(
   db: AppDatabase,
   input: AccountInput,
 ): Promise<{ user: User; created: boolean }> {
@@ -559,7 +560,7 @@ async function ensureAccount(
       completedOrdersCount: input.completedOrdersCount ?? 0,
       totalHours: input.totalHours ?? 0,
       onTimeCount: input.onTimeCount ?? 0,
-      createdAt: input.now,
+      createdAt: input.createdAt ?? input.now,
       updatedAt: input.now,
     })
     .returning();

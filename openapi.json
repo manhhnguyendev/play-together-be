@@ -8931,6 +8931,16 @@
             "nullable": true,
             "description": "VND paid to the player after the platform fee"
           },
+          "settledAmount": {
+            "type": "number",
+            "nullable": true,
+            "description": "VND of the booked service actually settled"
+          },
+          "refundedAmount": {
+            "type": "number",
+            "nullable": true,
+            "description": "VND returned to the hirer from escrow"
+          },
           "message": {
             "type": "string"
           },
@@ -9034,6 +9044,8 @@
           "totalPrice",
           "feeBps",
           "playerPayout",
+          "settledAmount",
+          "refundedAmount",
           "message",
           "reason",
           "closeReason",

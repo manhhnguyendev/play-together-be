@@ -58,6 +58,19 @@ SEED_DEMO_HISTORY=true npm run db:seed              # PowerShell: $env:SEED_DEMO
 npm run db:audit                                    # re-derive every number from the tables
 ```
 
+For a broader all-feature dataset, `npm run db:bulk` runs the standard seed without its fixed
+history, then uses `src/db/bulk-sample.ts` to top the cluster up toward `SEED_TARGET_ROWS`
+(5,000 by default). It expands players, hirers, charities, profiles, sessions, chat, search,
+moderation, wallet and admin records. Point it at a separate `PGLITE_DIR` when the regular demo
+cluster must stay untouched:
+
+```bash
+PGLITE_DIR=.data/pgdata-sample-5000 npm run db:bulk
+PGLITE_DIR=.data/pgdata-sample-5000 npm run db:avatars
+PGLITE_DIR=.data/pgdata-sample-5000 npm run db:audit
+PGLITE_DIR=.data/pgdata-sample-5000 npm run start:prod
+```
+
 See [Demo history](#demo-history) below for what it writes and what it refuses to do twice.
 
 - API: <http://localhost:3000/api/v2>
@@ -195,6 +208,7 @@ setting back to its default.
 | `npm run db:generate` | Generate a Drizzle migration from schema changes |
 | `npm run db:migrate` | Apply pending migrations |
 | `npm run db:seed` | Seed configs, catalog and demo data (idempotent) |
+| `npm run db:bulk` | Build the standard seed into a ~5,000-row all-feature sample (`SEED_TARGET_ROWS`) |
 | `npm run db:avatars` | Give records without a picture one of the `uploads/seed/` avatars, matched to gender (API must be stopped) |
 | `npm run db:reset` | Delete only the local `.data` database directory |
 | `npm run db:audit` | Re-derive wallets, escrow, payouts, counters and notices from a snapshot of the cluster |

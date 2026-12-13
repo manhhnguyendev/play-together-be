@@ -138,6 +138,12 @@ export class OrderView {
   @ApiProperty({ description: 'VND paid to the player after the platform fee', nullable: true })
   playerPayout: number | null;
 
+  @ApiProperty({ description: 'VND of the booked service actually settled', nullable: true })
+  settledAmount: number | null;
+
+  @ApiProperty({ description: 'VND returned to the hirer from escrow', nullable: true })
+  refundedAmount: number | null;
+
   @ApiProperty()
   message: string;
 

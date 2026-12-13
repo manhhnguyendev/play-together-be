@@ -1199,7 +1199,12 @@ export class OrdersService {
       this.configs.getNumber(CONFIG_KEYS.feedbackWindowHours),
       this.configs.getNumber(CONFIG_KEYS.disputeWindowHours),
       this.db
-        .select({ orderId: escrowHolds.orderId, status: escrowHolds.status })
+        .select({
+          orderId: escrowHolds.orderId,
+          status: escrowHolds.status,
+          settledAmount: escrowHolds.settledAmount,
+          refundedAmount: escrowHolds.refundedAmount,
+        })
         .from(escrowHolds)
         .where(inArray(escrowHolds.orderId, orderIds)),
     ]);
@@ -1213,7 +1218,7 @@ export class OrdersService {
     }
     const ratedSet = new Set(ratedRows.map((row) => row.orderId));
     const reportedSet = new Set(reportedRows.map((row) => row.orderId));
-    const holdMap = new Map(holdRows.map((row) => [row.orderId, row.status]));
+    const holdMap = new Map(holdRows.map((row) => [row.orderId, row]));
 
     const now = this.clock.now();
 
@@ -1225,6 +1230,7 @@ export class OrdersService {
       }
 
       const isParticipant = order.hirerId === viewerId || order.playerId === viewerId;
+      const hold = holdMap.get(order.id);
       const disputeDeadline =
         order.status === 'DISPUTED' && order.disputedAt
           ? addHours(order.disputedAt, disputeHours).toISOString()
@@ -1238,6 +1244,8 @@ export class OrdersService {
         totalPrice: order.totalPrice,
         feeBps: order.feeBps,
         playerPayout: order.playerPayout,
+        settledAmount: hold?.settledAmount ?? null,
+        refundedAmount: hold?.refundedAmount ?? null,
         message: order.message,
         reason: order.reason,
         closeReason: order.closeReason,
@@ -1264,7 +1272,7 @@ export class OrdersService {
           reportedByViewer: reportedSet.has(order.id),
         }),
         hasRated: ratedSet.has(order.id),
-        escrowStatus: (holdMap.get(order.id) ?? 'NONE'),
+        escrowStatus: hold?.status ?? 'NONE',
       };
     });
   }
