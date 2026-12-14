@@ -24,6 +24,7 @@ import { AppError } from '../../common/errors/app-error';
 import { ErrorCode } from '../../common/errors/error-codes';
 import { MAX_PRICE_PER_HOUR, MIN_PRICE_PER_HOUR } from '../../common/money/money';
 import { offsetOf, paginated, type Paginated } from '../../common/pagination/pagination';
+import { IMAGE_STORAGE, type ImageStorage } from '../../common/storage/image-storage';
 import { addHours, isWithinAvailability, Clock } from '../../common/time/time';
 import {
   availabilityWindows,
@@ -70,6 +71,7 @@ export class UsersService {
     @Inject(DB) private readonly db: AppDatabase,
     private readonly stats: StatsService,
     private readonly clock: Clock,
+    @Inject(IMAGE_STORAGE) private readonly storage: ImageStorage,
     config: ConfigService,
   ) {
     this.timeZone = config.get<string>('APP_TIMEZONE') ?? 'Asia/Ho_Chi_Minh';
@@ -189,8 +191,23 @@ export class UsersService {
     if (dto.avatarUrl !== undefined) patch.avatarUrl = dto.avatarUrl;
     if (dto.bio !== undefined) patch.bio = dto.bio;
 
+    // Only the outgoing avatar is read, and only when it is being replaced: the byte behind a URL that
+    // no row shows any more has nobody left to serve it to.
+    const outgoing =
+      dto.avatarUrl === undefined
+        ? null
+        : (
+            await this.db
+              .select({ avatarUrl: users.avatarUrl })
+              .from(users)
+              .where(eq(users.id, id))
+              .limit(1)
+          )[0]?.avatarUrl ?? null;
+
     const [updated] = await this.db.update(users).set(patch).where(eq(users.id, id)).returning();
     if (!updated) throw AppError.notFound(ErrorCode.userNotFound, 'User not found');
+
+    if (outgoing && outgoing !== updated.avatarUrl) await this.releaseLocalImage(outgoing);
     return toUserSummary(updated, { includeEmail: true });
   }
 
@@ -485,8 +502,32 @@ export class UsersService {
     const deleted = await this.db
       .delete(userImages)
       .where(and(eq(userImages.id, imageId), eq(userImages.userId, userId)))
-      .returning({ id: userImages.id });
+      .returning({ id: userImages.id, url: userImages.url });
     if (deleted.length === 0) throw AppError.notFound(ErrorCode.notFound, 'Image not found');
+
+    await this.releaseLocalImage(deleted[0].url);
+  }
+
+  /**
+   * Uploaded bytes outlive their row unless something removes them, and the same URL can be shown by
+   * more than one row — an avatar copied into the gallery, a client posting a URL it already has. Freeing
+   * the file while another row still points at it would blank someone's picture, so the count decides.
+   * A foreign URL (a Google avatar) is not ours to free and the driver ignores it.
+   */
+  private async releaseLocalImage(url: string): Promise<void> {
+    const [galleryRows, avatars] = await Promise.all([
+      this.db
+        .select({ value: count() })
+        .from(userImages)
+        .where(eq(userImages.url, url)),
+      this.db
+        .select({ value: count() })
+        .from(users)
+        .where(eq(users.avatarUrl, url)),
+    ]);
+    if (Number(galleryRows[0]?.value ?? 0) > 0 || Number(avatars[0]?.value ?? 0) > 0) return;
+
+    await this.storage.deleteImage(url).catch(() => undefined);
   }
 
   async createAvailability(userId: string, dto: CreateAvailabilityDto): Promise<void> {

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { join, resolve, sep } from 'node:path';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AppError } from '../errors/app-error';
@@ -27,6 +27,9 @@ const EXTENSIONS: Record<string, string> = {
 };
 
 export const UPLOAD_PATH_PREFIX = '/uploads/';
+
+/** Exactly what `saveImage` writes: a month folder and one UUID file name, no dot-dot, no sub-paths. */
+const KEY_PATTERN = /^\d{4}-\d{2}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|gif|webp)$/;
 
 /**
  * Images on the local disk, served by this same process under `/uploads`.
@@ -97,5 +100,22 @@ export class LocalImageStorage implements ImageStorage {
     const index = path.lastIndexOf('/');
     const backslash = path.lastIndexOf('\\');
     return path.slice(0, Math.max(index, backslash));
+  }
+
+  /**
+   * The key is only ever `saveImage`'s own shape — `YYYY-MM/<uuid>.<ext>` — so anything else is refused
+   * before it reaches the filesystem. A stored URL is user-writable through the profile and gallery
+   * endpoints, and `resolve` would happily walk `../../` out of the upload root and delete from there.
+   */
+  async deleteImage(url: string): Promise<void> {
+    if (!url.startsWith(UPLOAD_PATH_PREFIX)) return;
+
+    const key = decodeURIComponent(url.slice(UPLOAD_PATH_PREFIX.length));
+    if (!KEY_PATTERN.test(key)) return;
+
+    const target = resolve(this.rootDir, key);
+    if (!target.startsWith(this.rootDir + sep)) return;
+
+    await rm(target, { force: true });
   }
 }

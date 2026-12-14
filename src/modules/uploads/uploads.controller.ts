@@ -1,4 +1,5 @@
 import { Controller, HttpCode, HttpStatus, Inject, Post, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import {
   ApiBearerAuth,
   ApiBody,
@@ -18,6 +19,9 @@ import { UploadView } from './uploads.dto';
  */
 const MEMORY_CEILING_BYTES = 20 * 1024 * 1024;
 
+/** Room for a person replacing a whole gallery in one sitting, with no headroom for a script. */
+const UPLOADS_PER_MINUTE = 20;
+
 @ApiTags('uploads')
 @Controller('uploads')
 export class UploadsController {
@@ -25,6 +29,9 @@ export class UploadsController {
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
+  // Every accepted part is buffered in memory and then written, so an upload costs the server far more
+  // than a JSON call. The global 120/min is tuned for reads; this is the ceiling for this route alone.
+  @Throttle({ default: { limit: UPLOADS_PER_MINUTE, ttl: 60_000 } })
   @UseInterceptors(ImageUploadInterceptor('file', MEMORY_CEILING_BYTES))
   @ApiBearerAuth()
   @ApiOperation({
