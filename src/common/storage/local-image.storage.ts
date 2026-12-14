@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import sharp from 'sharp';
 import { AppError } from '../errors/app-error';
 import { ErrorCode } from '../errors/error-codes';
 import type { ImageStorage, StoredImage } from './image-storage';
@@ -29,7 +30,13 @@ const EXTENSIONS: Record<string, string> = {
 export const UPLOAD_PATH_PREFIX = '/uploads/';
 
 /** Exactly what `saveImage` writes: a month folder and one UUID file name, no dot-dot, no sub-paths. */
-const KEY_PATTERN = /^\d{4}-\d{2}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|gif|webp)$/;
+const KEY_PATTERN =
+  /^\d{4}-\d{2}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(-thumb)?\.(jpg|png|gif|webp)$/;
+
+/** Longest edge of the copy a grid needs; 320 covers a 3x-density 96px tile with room for a card. */
+const THUMB_BOX = 320;
+const THUMB_QUALITY = 80;
+const THUMB_SUFFIX = '-thumb';
 
 /**
  * Images on the local disk, served by this same process under `/uploads`.
@@ -41,6 +48,7 @@ const KEY_PATTERN = /^\d{4}-\d{2}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
  */
 @Injectable()
 export class LocalImageStorage implements ImageStorage {
+  private readonly logger = new Logger(LocalImageStorage.name);
   private readonly rootDir: string;
   private readonly maxBytes: number;
 
@@ -82,18 +90,57 @@ export class LocalImageStorage implements ImageStorage {
     }
 
     const month = new Date().toISOString().slice(0, 7);
-    const key = `${month}/${randomUUID()}.${EXTENSIONS[contentType]}`;
+    const stem = `${month}/${randomUUID()}`;
+    const key = `${stem}.${EXTENSIONS[contentType]}`;
     const target = join(this.rootDir, key);
 
     await mkdir(this.dirnameOf(target), { recursive: true });
     await writeFile(target, file.buffer);
+
+    const thumb = await this.makeThumbnail(file.buffer, stem, contentType);
 
     return {
       url: `${UPLOAD_PATH_PREFIX}${key}`,
       key,
       contentType,
       size: file.buffer.length,
+      thumbnailUrl: thumb?.url ?? null,
+      thumbnailSize: thumb?.size ?? 0,
     };
+  }
+
+  /**
+   * Lists and grids draw the same picture at a fraction of its size, so a 4000px phone shot costs the
+   * reader a few megabytes to show a 96px square. The copy is WebP at 320px inside and is only kept when
+   * it actually saves bytes; a failure here leaves the upload intact because the original is the asset,
+   * the copy is an optimisation.
+   */
+  private async makeThumbnail(
+    buffer: Buffer,
+    stem: string,
+    contentType: string,
+  ): Promise<{ url: string; size: number } | null> {
+    if (contentType === 'image/gif') return null;
+
+    try {
+      const source = sharp(buffer);
+      const meta = await source.metadata();
+      if (!meta.width || !meta.height) return null;
+      if (meta.width <= THUMB_BOX && meta.height <= THUMB_BOX) return null;
+
+      const bytes = await source
+        .resize({ width: THUMB_BOX, height: THUMB_BOX, fit: 'inside', withoutEnlargement: true })
+        .webp({ quality: THUMB_QUALITY })
+        .toBuffer();
+      if (bytes.length === 0 || bytes.length >= buffer.length) return null;
+
+      const key = `${stem}${THUMB_SUFFIX}.webp`;
+      await writeFile(join(this.rootDir, key), bytes);
+      return { url: `${UPLOAD_PATH_PREFIX}${key}`, size: bytes.length };
+    } catch (error) {
+      this.logger.warn(`thumbnail skipped for ${stem}: ${(error as Error)?.message ?? 'unknown'}`);
+      return null;
+    }
   }
 
   private dirnameOf(path: string): string {
@@ -108,14 +155,61 @@ export class LocalImageStorage implements ImageStorage {
    * endpoints, and `resolve` would happily walk `../../` out of the upload root and delete from there.
    */
   async deleteImage(url: string): Promise<void> {
-    if (!url.startsWith(UPLOAD_PATH_PREFIX)) return;
-
-    const key = decodeURIComponent(url.slice(UPLOAD_PATH_PREFIX.length));
-    if (!KEY_PATTERN.test(key)) return;
-
-    const target = resolve(this.rootDir, key);
-    if (!target.startsWith(this.rootDir + sep)) return;
+    const key = this.localKeyOf(url);
+    if (!key) return;
+    const target = this.pathOf(key);
+    if (!target) return;
 
     await rm(target, { force: true });
+
+    // The copy hangs off the same stem, so freeing the original frees it too. `force` keeps this a
+    // no-op for an upload that never got a thumbnail.
+    const stem = key.slice(0, key.lastIndexOf('.'));
+    if (!key.endsWith(`${THUMB_SUFFIX}.webp`)) {
+      const thumb = this.pathOf(`${stem}${THUMB_SUFFIX}.webp`);
+      if (thumb) await rm(thumb, { force: true });
+    }
+  }
+
+  async byteLength(url: string): Promise<number | null> {
+    const key = this.localKeyOf(url);
+    const target = key ? this.pathOf(key) : null;
+    if (!target) return null;
+
+    try {
+      const info = await stat(target);
+      return info.size;
+    } catch {
+      return null;
+    }
+  }
+
+  async thumbnailUrlFor(url: string): Promise<string | null> {
+    const key = this.localKeyOf(url);
+    if (!key || key.endsWith(`${THUMB_SUFFIX}.webp`)) return null;
+
+    const candidate = `${key.slice(0, key.lastIndexOf('.'))}${THUMB_SUFFIX}.webp`;
+    const target = this.pathOf(candidate);
+    if (!target) return null;
+
+    try {
+      const info = await stat(target);
+      return info.size > 0 ? `${UPLOAD_PATH_PREFIX}${candidate}` : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The key behind one of our own URLs, or null for anything that is not ours to touch. */
+  private localKeyOf(url: string): string | null {
+    if (!url.startsWith(UPLOAD_PATH_PREFIX)) return null;
+    const key = decodeURIComponent(url.slice(UPLOAD_PATH_PREFIX.length));
+    return KEY_PATTERN.test(key) ? key : null;
+  }
+
+  /** Resolve inside the upload root and refuse a path that escaped it. */
+  private pathOf(key: string): string | null {
+    const target = resolve(this.rootDir, key);
+    return target.startsWith(this.rootDir + sep) ? target : null;
   }
 }

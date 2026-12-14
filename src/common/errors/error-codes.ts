@@ -83,6 +83,7 @@ export const ErrorCode = {
   noFileUploaded: 'no_file_uploaded',
   unsupportedImageType: 'unsupported_image_type',
   imageTooLarge: 'image_too_large',
+  storageQuotaExceeded: 'storage_quota_exceeded',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

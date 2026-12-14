@@ -66,6 +66,7 @@ const MAX_IMAGES = 10;
 @Injectable()
 export class UsersService {
   private readonly timeZone: string;
+  private readonly maxStoreBytes: number;
 
   constructor(
     @Inject(DB) private readonly db: AppDatabase,
@@ -75,6 +76,7 @@ export class UsersService {
     config: ConfigService,
   ) {
     this.timeZone = config.get<string>('APP_TIMEZONE') ?? 'Asia/Ho_Chi_Minh';
+    this.maxStoreBytes = (config.get<number>('MAX_USER_STORE_MB') ?? 50) * 1024 * 1024;
   }
 
   async findById(id: string): Promise<User | undefined> {
@@ -164,7 +166,12 @@ export class UsersService {
           : null,
       })),
       hobbies: hobbyRows,
-      images: imageRows.map((row) => ({ id: row.id, url: row.url, createdAt: row.createdAt.toISOString() })),
+      images: imageRows.map((row) => ({
+        id: row.id,
+        url: row.url,
+        thumbUrl: row.thumbUrl ?? null,
+        createdAt: row.createdAt.toISOString(),
+      })),
       availability: availabilityRows.map((row) => ({
         id: row.id,
         dayOfWeek: row.dayOfWeek,
@@ -485,17 +492,62 @@ export class UsersService {
   }
 
   async addImage(userId: string, dto: AddImageDto): Promise<{ id: string; url: string }> {
-    const [{ value }] = await this.db
-      .select({ value: count() })
+    const held = await this.db
+      .select({ url: userImages.url, size: userImages.size })
       .from(userImages)
       .where(eq(userImages.userId, userId));
 
-    if (value >= MAX_IMAGES) {
+    if (held.length >= MAX_IMAGES) {
       throw AppError.conflict(ErrorCode.conflict, `At most ${MAX_IMAGES} gallery images are allowed`);
     }
 
-    const [row] = await this.db.insert(userImages).values({ userId, url: dto.url }).returning();
+    const incoming = await this.storage.byteLength(dto.url);
+    await this.enforceStoreQuota(userId, held, incoming ?? 0);
+
+    const [row] = await this.db
+      .insert(userImages)
+      .values({ userId, url: dto.url, thumbUrl: await this.storage.thumbnailUrlFor(dto.url), size: incoming ?? 0 })
+      .returning();
     return { id: row.id, url: row.url };
+  }
+
+  /**
+   * The count cap only limits how many pictures a person can keep, not how heavy they are, so ten 5 MB
+   * files still cost the server fifty megabytes each. Bytes come from the storage layer rather than the
+   * request because a client-reported size is a number the client chooses. Rows written before the column
+   * existed report zero and are measured and repaired here, on the write path, so the ceiling holds for
+   * old accounts too. A URL we do not host (an external picture) costs us nothing and is not counted.
+   */
+  private async enforceStoreQuota(
+    userId: string,
+    held: { url: string; size: number }[],
+    incoming: number,
+  ): Promise<void> {
+    const unmeasured = held.filter((row) => row.size === 0);
+    const measured = await Promise.all(
+      unmeasured.map(async (row) => ({ url: row.url, bytes: await this.storage.byteLength(row.url) })),
+    );
+
+    for (const repair of measured) {
+      if (repair.bytes && repair.bytes > 0) {
+        await this.db
+          .update(userImages)
+          .set({ size: repair.bytes })
+          .where(and(eq(userImages.userId, userId), eq(userImages.url, repair.url)));
+      }
+    }
+
+    const used =
+      held.reduce((sum, row) => sum + row.size, 0) +
+      measured.reduce((sum, row) => sum + (row.bytes ?? 0), 0);
+
+    if (used + incoming > this.maxStoreBytes) {
+      throw AppError.unprocessable(
+        ErrorCode.storageQuotaExceeded,
+        `Your images would exceed ${Math.round(this.maxStoreBytes / (1024 * 1024))} MB of storage`,
+        { usedBytes: used, incomingBytes: incoming, maxBytes: this.maxStoreBytes },
+      );
+    }
   }
 
   async removeImage(userId: string, imageId: string): Promise<void> {

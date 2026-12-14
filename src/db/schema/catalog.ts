@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import {
   check,
   index,
+  integer,
   pgTable,
   primaryKey,
   smallint,
@@ -123,6 +124,12 @@ export const userImages = pgTable(  'user_images',
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     url: text('url').notNull(),
+    thumbUrl: text('thumb_url'),
+    /**
+     * Bytes of the file behind `url`, counted by the server when the row is created. The per-user store
+     * limit is a byte ceiling, so it has to be readable without touching the filesystem.
+     */
+    size: integer('size').notNull().default(0),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
   },
   (t) => [index('user_images_user_idx').on(t.userId)],

@@ -71,6 +71,13 @@
       "when": 1793627571512,
       "tag": "0009_vi_money_copy",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797262153249,
+      "tag": "0010_image_size_and_thumb",
+      "breakpoints": true
     }
   ]
 }

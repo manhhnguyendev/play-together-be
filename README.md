@@ -474,10 +474,22 @@ Guards, in order:
 
 | Check | Failure |
 | --- | --- |
+| Fewer than `20` uploads from this client in the last minute | `429` |
 | A part named `file` arrived | `400 no_file_uploaded` |
 | Bytes ≤ `MAX_UPLOAD_MB` (interceptor also caps at 20 MB in memory) | `422 image_too_large` |
 | MIME is jpeg/png/gif/webp | `422 unsupported_image_type` |
 | Magic bytes match the claimed MIME | `422 unsupported_image_type` |
+
+Every accepted picture also gets a **grid copy**: `sharp` re-encodes it as WebP, longest edge
+`THUMB_BOX` (320 px), and the response carries `thumbnailUrl` plus `thumbnailSize`. The copy is skipped —
+`thumbnailUrl: null` — for a GIF (flattening it would kill the animation), for an image already inside the
+box, when re-encoding would come out larger than the original, or if the encoder fails at all: the
+original is the asset, so a broken copy never turns a working upload into an error. Deleting an image frees
+both files, and only once no other row shows the same URL.
+
+`POST /users/me/images` measures the file through the driver rather than trusting the client, and refuses
+the row when the account's stored bytes would pass `MAX_USER_STORE_MB` → `422 storage_quota_exceeded`. URLs
+this server does not host cost nothing and are not counted.
 
 `GET /uploads/*` is served before the router registers, with `Cross-Origin-Resource-Policy:
 cross-origin` (the app, the web build and the admin console are different origins) and a one-day
@@ -593,6 +605,7 @@ list; the important ones:
 | `JOBS_ENABLED` / `JOBS_INTERVAL_MS` | `true` / `30000` | Background scheduler |
 | `UPLOAD_DIR` | `uploads` | Where `POST /uploads` writes, and what `/uploads/*` serves |
 | `MAX_UPLOAD_MB` | `5` | Largest accepted image; larger files are rejected before they hit the disk |
+| `MAX_USER_STORE_MB` | `50` | Total bytes one account may keep in its gallery |
 | `CORS_ORIGINS` | `*` | Comma-separated origins, or `*` |
 | `GOOGLE_CLIENT_ID` | empty | Enables Google sign-in when set; the ID token's `aud` must match it |
 | `GOOGLE_ANDROID_CLIENT_ID` / `GOOGLE_IOS_CLIENT_ID` | empty | Extra accepted audiences, for a native sign-in library or the Android client flow |

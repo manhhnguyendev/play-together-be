@@ -388,6 +388,12 @@ export class UserImageView {
   @ApiProperty()
   url: string;
 
+  @ApiProperty({
+    nullable: true,
+    description: 'Grid-sized copy when the server made one; fall back to `url` when it is null',
+  })
+  thumbUrl: string | null;
+
   @ApiProperty({ format: 'date-time' })
   createdAt: string;
 }

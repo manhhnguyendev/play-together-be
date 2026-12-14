@@ -74,6 +74,29 @@ jobs:
           docker logs api
           exit 1
 
+      - name: Re-size a picture inside the runtime image
+        run: |
+          # sharp is a native module and the runtime layer keeps only production dependencies, so an
+          # install that drops its libvips binary boots fine on the runner's Node and fails for real
+          # users on the first upload. This is the same Node, the same node_modules and the same
+          # platform the container runs, doing the exact work the upload endpoint does.
+          docker exec api node -e '
+            const sharp = require("sharp");
+            sharp({ create: { width: 900, height: 700, channels: 3, background: { r: 9, g: 99, b: 199 } } })
+              .png()
+              .toBuffer()
+              .then((png) => sharp(png).resize({ width: 320, height: 320, fit: "inside", withoutEnlargement: true }).webp({ quality: 80 }).toBuffer())
+              .then((webp) => sharp(webp).metadata())
+              .then((meta) => {
+                if (meta.format !== "webp" || meta.width !== 320) {
+                  console.error("unexpected thumbnail", meta);
+                  process.exit(1);
+                }
+                console.log("thumbnail ok", meta.width + "x" + meta.height, meta.format);
+              })
+              .catch((error) => { console.error(error); process.exit(1); });
+          '
+
       - name: Show container logs on failure
         if: failure()
         run: docker logs api || true

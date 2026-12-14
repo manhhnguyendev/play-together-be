@@ -1,6 +1,10 @@
+import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { and, eq } from 'drizzle-orm';
 import request from 'supertest';
+import sharp from 'sharp';
+import { userImages } from '../src/db/schema';
 import { createTestApp, TEST_DEMO_PASSWORD, type TestApp } from './app.helper';
 
 const API = '/api/v2';
@@ -15,6 +19,16 @@ const JPEG_HEADER = Buffer.from([0xff, 0xd8, 0xff, 0xdb, 0x00, 0x43, 0x00, 0x01]
 /** test/env.ts caps uploads at 1 MB; this is just over it. */
 const TOO_LARGE = Buffer.alloc(1024 * 1024 + 64, 0x7f);
 const STORED_URL = /^\/uploads\/\d{4}-\d{2}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.png$/;
+const THUMB_URL = /^\/uploads\/\d{4}-\d{2}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-thumb\.webp$/;
+
+/**
+ * A picture the encoder cannot shrink: a flat colour collapses to a few hundred bytes, so the tests that
+ * care about weight have to ship real noise.
+ */
+const noisyPng = async (edge: number): Promise<Buffer> => {
+  const raw = randomBytes(edge * edge * 3);
+  return sharp(raw, { raw: { width: edge, height: edge, channels: 3 } }).png().toBuffer();
+};
 
 describe('Image uploads (e2e)', () => {
   let harness: TestApp;
@@ -174,6 +188,84 @@ describe('Image uploads (e2e)', () => {
     await http.patch(`${API}/users/me`).set(bearer(accessToken)).send({ avatarUrl: external }).expect(200);
     const profile = await http.get(`${API}/users/me`).set(bearer(accessToken)).expect(200);
     expect(profile.body.avatarUrl).toBe(external);
+  });
+
+  it('makes a grid copy of a picture that needs one', async () => {
+    const big = await noisyPng(520);
+    const { body } = await upload(big, 201, { filename: 'poster.png' });
+
+    expect(body.thumbnailUrl).toMatch(THUMB_URL);
+    expect(body.thumbnailSize).toBeGreaterThan(0);
+    expect(body.thumbnailSize).toBeLessThan(body.size);
+
+    const served = await http.get(body.thumbnailUrl).expect(200);
+    expect(served.headers['content-type']).toContain('image/webp');
+    expect(served.body.length).toBe(body.thumbnailSize);
+
+    const meta = await sharp(served.body).metadata();
+    expect(Math.max(meta.width ?? 0, meta.height ?? 0)).toBeLessThanOrEqual(320);
+    expect(Math.max(meta.width ?? 0, meta.height ?? 0)).toBeGreaterThan(0);
+  });
+
+  it('leaves a picture that is already small without a copy', async () => {
+    const { body } = await upload(PNG, 201, { filename: 'dot.png' });
+    expect(body.thumbnailUrl).toBeNull();
+    expect(body.thumbnailSize).toBe(0);
+  });
+
+  it('refuses to push one account past its byte ceiling', async () => {
+    // test/env.ts sets MAX_USER_STORE_MB to 2, and each of these is ~0.8 MB of incompressible pixels.
+    const chunk = await noisyPng(520);
+    const urls: string[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      const { body } = await upload(chunk, 201, { filename: `heavy-${i}.png` });
+      urls.push(body.url);
+    }
+
+    await http.post(`${API}/users/me/images`).set(bearer(accessToken)).send({ url: urls[0] }).expect(201);
+    await http.post(`${API}/users/me/images`).set(bearer(accessToken)).send({ url: urls[1] }).expect(201);
+
+    const refusal = await http
+      .post(`${API}/users/me/images`)
+      .set(bearer(accessToken))
+      .send({ url: urls[2] });
+    expect(refusal.status).toBe(422);
+    expect(refusal.body.code).toBe('storage_quota_exceeded');
+    expect(refusal.body.details).toMatchObject({ maxBytes: 2 * 1024 * 1024 });
+
+    const profile = await http.get(`${API}/users/me`).set(bearer(accessToken)).expect(200);
+    const stored = profile.body.images.filter((image: { url: string }) => urls.includes(image.url));
+    expect(stored).toHaveLength(2);
+  });
+
+  it('costs nothing to show a picture this server does not host', async () => {
+    const external = 'https://cdn.example.org/gallery/scene.jpg';
+    const response = await http
+      .post(`${API}/users/me/images`)
+      .set(bearer(accessToken))
+      .send({ url: external })
+      .expect(201);
+    expect(response.body.url).toBe(external);
+  });
+
+  it('measures gallery rows written before the size column existed', async () => {
+    const { body: stored } = await upload(PNG, 201, { filename: 'legacy.png' });
+    const me = await http.get(`${API}/users/me`).set(bearer(accessToken)).expect(200);
+
+    // Exactly what the old code left behind: a row pointing at real bytes with nothing counted.
+    await harness.db
+      .insert(userImages)
+      .values({ userId: me.body.id, url: stored.url, size: 0 })
+      .returning({ id: userImages.id });
+
+    const next = await upload(await noisyPng(300), 201, { filename: 'after-legacy.png' });
+    await http.post(`${API}/users/me/images`).set(bearer(accessToken)).send({ url: next.body.url }).expect(201);
+
+    const [repaired] = await harness.db
+      .select({ size: userImages.size })
+      .from(userImages)
+      .where(and(eq(userImages.userId, me.body.id), eq(userImages.url, stored.url)));
+    expect(repaired.size).toBe(PNG.length);
   });
 
   it('caps how many uploads one client may push in a minute', async () => {

@@ -7150,6 +7150,11 @@
           "url": {
             "type": "string"
           },
+          "thumbUrl": {
+            "type": "string",
+            "nullable": true,
+            "description": "Grid-sized copy when the server made one; fall back to `url` when it is null"
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -7158,6 +7163,7 @@
         "required": [
           "id",
           "url",
+          "thumbUrl",
           "createdAt"
         ]
       },
@@ -7696,13 +7702,26 @@
             "type": "number",
             "example": 184320,
             "description": "Bytes written"
+          },
+          "thumbnailUrl": {
+            "type": "string",
+            "nullable": true,
+            "example": "/uploads/2026-11/6f1d2a1e-0b0b-4a5e-9b1c-2f3a4b5c6d7e-thumb.webp",
+            "description": "Grid-sized copy of the same picture, or null when the original was already small enough, re-encoding would have cost more, or the source is an animated GIF."
+          },
+          "thumbnailSize": {
+            "type": "number",
+            "example": 9740,
+            "description": "Bytes in the copy; zero when there is none"
           }
         },
         "required": [
           "url",
           "key",
           "contentType",
-          "size"
+          "size",
+          "thumbnailUrl",
+          "thumbnailSize"
         ]
       },
       "RegisterDto": {
