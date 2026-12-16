@@ -6,6 +6,7 @@ import {
   ApiConsumes,
   ApiCreatedResponse,
   ApiOperation,
+  ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
 import { IMAGE_STORAGE, type ImageStorage, type StoredImage } from '../../common/storage/image-storage';
@@ -19,8 +20,14 @@ import { UploadView } from './uploads.dto';
  */
 const MEMORY_CEILING_BYTES = 20 * 1024 * 1024;
 
-/** Room for a person replacing a whole gallery in one sitting, with no headroom for a script. */
-const UPLOADS_PER_MINUTE = 20;
+/**
+ * Room for a person replacing a whole gallery in one sitting, with no headroom for a script.
+ *
+ * Read here rather than injected because `@Throttle` is static metadata: the guard looks the numbers up
+ * on the handler at request time, so a ConfigService value would have to exist before the class exists.
+ * `common/config/env.ts` validates and defaults the same key at boot, so a bad value still fails startup.
+ */
+const UPLOADS_PER_MINUTE = Number(process.env.UPLOADS_PER_MINUTE ?? 20);
 
 @ApiTags('uploads')
 @Controller('uploads')
@@ -50,6 +57,13 @@ export class UploadsController {
     },
   })
   @ApiCreatedResponse({ type: UploadView })
+  @ApiResponse({
+    status: 429,
+    description:
+      `The ${UPLOADS_PER_MINUTE} uploads/minute ceiling on this route is spent. Uploads are throttled ` +
+      'apart from ordinary reads because each accepted file is buffered and written to storage; the ' +
+      'caller keeps the file and retries rather than losing the pick.',
+  })
   upload(@UploadedFile() file?: UploadedImage): Promise<StoredImage> {
     return this.storage.saveImage(file);
   }

@@ -44,8 +44,10 @@ const REPORTABLE_STATUSES = FEEDBACK_ORDER_STATUSES;
 const reporterTable = alias(users, 'reporter');
 const targetTable = alias(users, 'target');
 
-const partyOf = (row: { id: string; name: string; avatarUrl: string | null } | null): ReportParty | null =>
-  row ? { id: row.id, name: row.name, avatarUrl: row.avatarUrl } : null;
+const partyOf = (
+  row: { id: string; name: string; avatarUrl: string | null; avatarThumbUrl?: string | null } | null,
+): ReportParty | null =>
+  row ? { id: row.id, name: row.name, avatarUrl: row.avatarUrl, avatarThumbUrl: row.avatarThumbUrl ?? null } : null;
 
 @Injectable()
 export class ReportsService {
@@ -150,9 +152,11 @@ export class ReportsService {
           reporterId: reporterTable.id,
           reporterName: reporterTable.name,
           reporterAvatar: reporterTable.avatarUrl,
+          reporterThumb: reporterTable.avatarThumbUrl,
           targetId: targetTable.id,
           targetName: targetTable.name,
           targetAvatar: targetTable.avatarUrl,
+          targetThumb: targetTable.avatarThumbUrl,
         })
         .from(reports)
         .innerJoin(reporterTable, eq(reporterTable.id, reports.reporterId))
@@ -174,9 +178,11 @@ export class ReportsService {
         reporterId: reporterTable.id,
         reporterName: reporterTable.name,
         reporterAvatar: reporterTable.avatarUrl,
+        reporterThumb: reporterTable.avatarThumbUrl,
         targetId: targetTable.id,
         targetName: targetTable.name,
         targetAvatar: targetTable.avatarUrl,
+        targetThumb: targetTable.avatarThumbUrl,
       })
       .from(reports)
       .innerJoin(reporterTable, eq(reporterTable.id, reports.reporterId))
@@ -205,9 +211,11 @@ export class ReportsService {
           reporterId: reporterTable.id,
           reporterName: reporterTable.name,
           reporterAvatar: reporterTable.avatarUrl,
+          reporterThumb: reporterTable.avatarThumbUrl,
           targetId: targetTable.id,
           targetName: targetTable.name,
           targetAvatar: targetTable.avatarUrl,
+          targetThumb: targetTable.avatarThumbUrl,
         })
         .from(reports)
         .innerJoin(reporterTable, eq(reporterTable.id, reports.reporterId))
@@ -393,7 +401,7 @@ export class ReportsService {
   private async withParties(report: Report, executor: DbExecutor): Promise<ReportDto> {
     const ids = report.reporterId === report.targetId ? [report.reporterId] : [report.reporterId, report.targetId];
     const rows = await executor
-      .select({ id: users.id, name: users.name, avatarUrl: users.avatarUrl })
+      .select({ id: users.id, name: users.name, avatarUrl: users.avatarUrl, avatarThumbUrl: users.avatarThumbUrl })
       .from(users)
       .where(inArray(users.id, ids));
     const byId = new Map(rows.map((row) => [row.id, row]));
@@ -407,17 +415,19 @@ export class ReportsService {
     reporterId?: string;
     reporterName?: string;
     reporterAvatar?: string | null;
+    reporterThumb?: string | null;
     target?: ReportParty | null;
     targetId?: string;
     targetName?: string;
     targetAvatar?: string | null;
+    targetThumb?: string | null;
   }): ReportDto {
     const reporter =
       row.reporter ??
-      (row.reporterId ? { id: row.reporterId, name: row.reporterName ?? '', avatarUrl: row.reporterAvatar ?? null } : null);
+      (row.reporterId ? { id: row.reporterId, name: row.reporterName ?? '', avatarUrl: row.reporterAvatar ?? null, avatarThumbUrl: row.reporterThumb ?? null } : null);
     const target =
       row.target ??
-      (row.targetId ? { id: row.targetId, name: row.targetName ?? '', avatarUrl: row.targetAvatar ?? null } : null);
+      (row.targetId ? { id: row.targetId, name: row.targetName ?? '', avatarUrl: row.targetAvatar ?? null, avatarThumbUrl: row.targetThumb ?? null } : null);
 
     return {
       id: row.report.id,

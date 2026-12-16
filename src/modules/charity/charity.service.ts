@@ -10,8 +10,9 @@ import { offsetOf, paginated, type PageQueryDto, type Paginated } from '../../co
 import type { AuthUser } from '../../common/security/auth-user';
 import { PasswordService } from '../../common/security/password.service';
 import { TokenService } from '../../common/security/token.service';
+import { IMAGE_STORAGE, type ImageStorage } from '../../common/storage/image-storage';
 import { Clock } from '../../common/time/time';
-import { charities, charityWithdrawals, donations, users, wallets, type Charity } from '../../db/schema';
+import { charities, charityWithdrawals, donations, userImages, users, wallets, type Charity } from '../../db/schema';
 import { NotificationsService } from '../notifications/notifications.service';
 import { WalletService } from '../wallet/wallet.service';
 import type {
@@ -41,6 +42,7 @@ export class CharityService {
     private readonly tokens: TokenService,
     private readonly clock: Clock,
     private readonly audit: AuditService,
+    @Inject(IMAGE_STORAGE) private readonly storage: ImageStorage,
   ) {}
 
   async list(query: ListCharitiesQuery): Promise<Paginated<CharityView>> {
@@ -202,6 +204,9 @@ export class CharityService {
   async updateProfile(userId: string, dto: UpdateCharityDto): Promise<CharityView> {
     const charity = await this.requireByUser(userId);
 
+    const avatarUrl = dto.avatarUrl ?? charity.avatarUrl;
+    const avatarThumbUrl = dto.avatarUrl === undefined ? charity.avatarThumbUrl : await this.thumbFor(dto.avatarUrl);
+
     await this.db.transaction(async (tx) => {
       await tx
         .update(charities)
@@ -211,7 +216,8 @@ export class CharityService {
           address: dto.address ?? charity.address,
           email: dto.contactEmail ?? charity.email,
           phone: dto.phone ?? charity.phone,
-          avatarUrl: dto.avatarUrl ?? charity.avatarUrl,
+          avatarUrl,
+          avatarThumbUrl,
           updatedAt: this.clock.now(),
         })
         .where(eq(charities.id, charity.id));
@@ -220,13 +226,37 @@ export class CharityService {
         .update(users)
         .set({
           name: (dto.organizationName ?? charity.organizationName).slice(0, 100),
-          avatarUrl: dto.avatarUrl ?? charity.avatarUrl,
+          avatarUrl,
+          avatarThumbUrl,
           updatedAt: this.clock.now(),
         })
         .where(eq(users.id, userId));
     });
 
+    if (charity.avatarUrl && charity.avatarUrl !== avatarUrl) await this.releaseImage(charity.avatarUrl);
     return this.get(charity.id, { id: userId, role: 'CHARITY' });
+  }
+
+  /** The grid copy this driver made for a URL, resolved before any transaction opens. */
+  private async thumbFor(url: string | null | undefined): Promise<string | null> {
+    return url ? await this.storage.thumbnailUrlFor(url) : null;
+  }
+
+  /**
+   * Bytes are only freed when no row shows them: the same file can be a charity logo, that account's
+   * avatar and a gallery picture at once, and unlinking it would blank all three.
+   */
+  private async releaseImage(url: string): Promise<void> {
+    const [gallery, accounts, logos] = await Promise.all([
+      this.db.select({ value: count() }).from(userImages).where(eq(userImages.url, url)),
+      this.db.select({ value: count() }).from(users).where(eq(users.avatarUrl, url)),
+      this.db.select({ value: count() }).from(charities).where(eq(charities.avatarUrl, url)),
+    ]);
+    const shown =
+      Number(gallery[0]?.value ?? 0) + Number(accounts[0]?.value ?? 0) + Number(logos[0]?.value ?? 0);
+    if (shown > 0) return;
+
+    await this.storage.deleteImage(url).catch(() => undefined);
   }
 
   async requestWithdrawal(userId: string, amount: number, note?: string): Promise<CharityWithdrawalView> {
@@ -390,6 +420,7 @@ export class CharityService {
     const passwordHash = await this.passwords.hash(dto.password);
 
     try {
+      const avatarThumbUrl = await this.thumbFor(dto.avatarUrl);
       const charity = await this.db.transaction(async (tx) => {
         const [account] = await tx
           .insert(users)
@@ -399,6 +430,7 @@ export class CharityService {
             role: 'CHARITY',
             name: dto.organizationName.slice(0, 100),
             avatarUrl: dto.avatarUrl ?? null,
+            avatarThumbUrl,
           })
           .returning();
 
@@ -410,6 +442,7 @@ export class CharityService {
             userId: account.id,
             organizationName: dto.organizationName,
             avatarUrl: dto.avatarUrl ?? null,
+            avatarThumbUrl,
             information: dto.information ?? null,
             address: dto.address ?? null,
             email: dto.contactEmail ?? dto.email.toLowerCase(),
@@ -449,6 +482,7 @@ export class CharityService {
       email: dto.contactEmail ?? charity.email,
       phone: dto.phone ?? charity.phone,
       avatarUrl: dto.avatarUrl ?? charity.avatarUrl,
+      avatarThumbUrl: dto.avatarUrl === undefined ? charity.avatarThumbUrl : await this.thumbFor(dto.avatarUrl),
       isActive: dto.isActive ?? charity.isActive,
     };
 
@@ -463,6 +497,7 @@ export class CharityService {
         .set({
           name: next.organizationName.slice(0, 100),
           avatarUrl: next.avatarUrl,
+          avatarThumbUrl: next.avatarThumbUrl,
           ...(dto.isActive === undefined ? {} : { isActive: dto.isActive }),
           updatedAt: this.clock.now(),
         })
@@ -485,6 +520,7 @@ export class CharityService {
     if (dto.isActive === false) {
       await this.tokens.revokeAll(charity.userId);
     }
+    if (charity.avatarUrl && charity.avatarUrl !== next.avatarUrl) await this.releaseImage(charity.avatarUrl);
 
     return this.get(charity.id, { id: '', role: 'ADMIN' });
   }
@@ -597,6 +633,7 @@ export class CharityService {
           donorId: users.id,
           donorName: users.name,
           donorAvatar: users.avatarUrl,
+          donorThumb: users.avatarThumbUrl,
         })
         .from(donations)
         .innerJoin(charities, eq(charities.id, donations.charityId))
@@ -615,7 +652,7 @@ export class CharityService {
         charityName: row.charityName,
         amount: row.donation.amount,
         message: row.donation.message,
-        donor: { id: row.donorId, name: row.donorName, avatarUrl: row.donorAvatar },
+        donor: { id: row.donorId, name: row.donorName, avatarUrl: row.donorAvatar, avatarThumbUrl: row.donorThumb },
         createdAt: row.donation.createdAt.toISOString(),
       })),
       total?.value ?? 0,
@@ -662,6 +699,7 @@ export class CharityService {
       userId: charity.userId,
       organizationName: charity.organizationName,
       avatarUrl: charity.avatarUrl,
+      avatarThumbUrl: charity.avatarThumbUrl ?? null,
       information: charity.information,
       address: charity.address,
       email: charity.email,

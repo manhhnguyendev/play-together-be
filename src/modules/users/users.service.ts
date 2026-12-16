@@ -195,7 +195,12 @@ export class UsersService {
     if (dto.dateOfBirth !== undefined) patch.dateOfBirth = dto.dateOfBirth;
     if (dto.city !== undefined) patch.city = dto.city;
     if (dto.gender !== undefined) patch.gender = dto.gender;
-    if (dto.avatarUrl !== undefined) patch.avatarUrl = dto.avatarUrl;
+    if (dto.avatarUrl !== undefined) {
+      patch.avatarUrl = dto.avatarUrl;
+      // The copy is resolved from storage rather than trusted from the request: a client could name any
+      // path, and an external avatar (Google) has no copy of ours to point at.
+      patch.avatarThumbUrl = await this.storage.thumbnailUrlFor(dto.avatarUrl);
+    }
     if (dto.bio !== undefined) patch.bio = dto.bio;
 
     // Only the outgoing avatar is read, and only when it is being replaced: the byte behind a URL that

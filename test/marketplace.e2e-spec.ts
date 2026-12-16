@@ -135,6 +135,9 @@ describe('Marketplace order lifecycle (e2e)', () => {
       .expect(201);
 
     expect(rating.body).toMatchObject({ rate: 5, isActive: true, violationStatus: 'NONE' });
+    // Every party in a rating list carries the grid copy beside its avatar, so a ratings screen reads it
+    // from the row it already has instead of fetching each profile for one picture.
+    expect(rating.body.rater).toHaveProperty('avatarThumbUrl', null);
 
     const summary = await http.get(`${API}/users/${player.user.id}/ratings/summary`).expect(200);
     expect(summary.body).toMatchObject({ userId: player.user.id, average: 5, count: 1 });

@@ -31,6 +31,11 @@ export function validateEnv(raw: Record<string, unknown>): Record<string, unknow
   env.UPLOAD_DIR = rawString(env.UPLOAD_DIR).trim() || 'uploads';
   env.MAX_UPLOAD_MB = toInt(env.MAX_UPLOAD_MB, 5);
   env.MAX_USER_STORE_MB = toInt(env.MAX_USER_STORE_MB, 50);
+  env.UPLOADS_PER_MINUTE = toInt(env.UPLOADS_PER_MINUTE, 20);
+  // A file is written before the caller stores its URL, so an abandoned screen leaves bytes behind.
+  // Only bytes older than this grace window are swept; 0 turns the sweep off.
+  env.ORPHAN_UPLOAD_TTL_HOURS = toInt(env.ORPHAN_UPLOAD_TTL_HOURS, 24);
+  env.ORPHAN_SWEEP_MINUTES = toInt(env.ORPHAN_SWEEP_MINUTES, 60);
   env.EXPOSE_OTP = toBool(env.EXPOSE_OTP, nodeEnv !== 'production');
   env.SMTP_PORT = toInt(env.SMTP_PORT, 587);
   env.SMTP_SECURE = toBool(env.SMTP_SECURE, false);

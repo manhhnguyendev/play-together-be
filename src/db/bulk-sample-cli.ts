@@ -3,6 +3,7 @@ import { validateEnv } from '../common/config/env';
 import { seedBulkSample } from './bulk-sample';
 import { connectDatabase } from './client';
 import { seed } from './seed';
+import { recomputePlayerStats } from './recompute-stats';
 
 function envString(name: string, fallback: string): string {
   const value = process.env[name];
@@ -36,8 +37,13 @@ async function main(): Promise<void> {
       targetTotalRows,
       timeZone: envString('APP_TIMEZONE', 'Asia/Ho_Chi_Minh'),
     });
+
+    // The bulk generator writes orders directly, so the cached counters need deriving from the rows.
+    const repaired = await recomputePlayerStats(connection.db);
+
     console.log('Bulk sample completed:');
     console.table(result);
+    console.log(`Player counters recomputed: ${repaired} row(s) changed.`);
   } finally {
     await connection.close();
   }

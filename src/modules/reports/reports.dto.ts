@@ -95,6 +95,9 @@ export class ReportParty {
 
   @ApiProperty({ nullable: true })
   avatarUrl: string | null;
+
+  @ApiProperty({ nullable: true, description: 'Grid-sized copy of the avatar; fall back to avatarUrl when it is null' })
+  avatarThumbUrl: string | null;
 }
 
 export class ReportDto {

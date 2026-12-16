@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
+import type { Dirent } from 'node:fs';
+import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import sharp from 'sharp';
 import { AppError } from '../errors/app-error';
 import { ErrorCode } from '../errors/error-codes';
-import type { ImageStorage, StoredImage } from './image-storage';
+import type { ImageStorage, StorageObject, StoredImage } from './image-storage';
 import type { UploadedImage } from './uploaded-image';
 
 /**
@@ -198,6 +199,73 @@ export class LocalImageStorage implements ImageStorage {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * A picture that predates the copy gets one made here, from the bytes already on disk, so a stored
+   * URL reaches the same shape as a fresh upload. The seeder writes straight into the upload folder and
+   * never passes through `saveImage`, which is why its avatars need this too.
+   */
+  async ensureThumbnail(url: string): Promise<string | null> {
+    const existing = await this.thumbnailUrlFor(url);
+    if (existing) return existing;
+
+    const key = this.localKeyOf(url);
+    if (!key || key.endsWith(`${THUMB_SUFFIX}.webp`)) return null;
+    const target = this.pathOf(key);
+    if (!target) return null;
+
+    let buffer: Buffer;
+    try {
+      buffer = await readFile(target);
+    } catch {
+      return null;
+    }
+
+    const extension = key.slice(key.lastIndexOf('.') + 1).toLowerCase();
+    const contentType = Object.keys(EXTENSIONS).find((type) => EXTENSIONS[type] === extension);
+    if (!contentType) return null;
+
+    return (await this.makeThumbnail(buffer, key.slice(0, key.lastIndexOf('.')), contentType))?.url ?? null;
+  }
+
+  /**
+   * Walks the upload root and keeps only keys `saveImage` could have written. Anything else — the shared
+   * artwork under `uploads/seed`, a stray export someone dropped there — is not reported, so the caller
+   * that deletes from this list can never reach it.
+   */
+  async listObjects(): Promise<StorageObject[]> {
+    const found: StorageObject[] = [];
+
+    const walk = async (dir: string, prefix: string): Promise<void> => {
+      let entries: Dirent[];
+      try {
+        entries = await readdir(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        const key = prefix ? `${prefix}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) {
+          await walk(join(dir, entry.name), key);
+          continue;
+        }
+        if (!KEY_PATTERN.test(key)) continue;
+        const info = await stat(join(dir, entry.name));
+        found.push({ key, bytes: info.size, updatedAt: info.mtime });
+      }
+    };
+
+    await walk(this.rootDir, '');
+    return found;
+  }
+
+  /** One key from `listObjects`, checked against the same pattern a second time before any write. */
+  async deleteObject(key: string): Promise<void> {
+    if (!KEY_PATTERN.test(key)) return;
+    const target = this.pathOf(key);
+    if (!target) return;
+    await rm(target, { force: true });
   }
 
   /** The key behind one of our own URLs, or null for anything that is not ours to touch. */

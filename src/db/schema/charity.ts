@@ -23,6 +23,8 @@ export const charities = pgTable(
       .references(() => users.id, { onDelete: 'cascade' }),
     organizationName: varchar('organization_name', { length: 150 }).notNull(),
     avatarUrl: text('avatar_url'),
+    /** Grid-sized copy of `avatarUrl`, written by the storage driver, never by the client. */
+    avatarThumbUrl: text('avatar_thumb_url'),
     information: text('information'),
     address: varchar('address', { length: 200 }),
     email: varchar('email', { length: 255 }),

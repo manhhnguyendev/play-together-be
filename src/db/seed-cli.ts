@@ -2,6 +2,7 @@ import 'dotenv/config';
 import { validateEnv } from '../common/config/env';
 import { connectDatabase } from './client';
 import { seed } from './seed';
+import { recomputePlayerStats } from './recompute-stats';
 
 function envString(name: string, fallback: string): string {
   const value = process.env[name];
@@ -30,8 +31,13 @@ async function main(): Promise<void> {
       bcryptRounds: Number(env.BCRYPT_ROUNDS ?? 12),
     });
 
+    // Static counters in the seed meet generated sessions: derive them from the rows instead of
+    // letting the profile screens disagree with the tables behind them.
+    const repaired = await recomputePlayerStats(connection.db);
+
     console.log('Seed completed:');
     console.table(summary);
+    console.log(`Player counters recomputed: ${repaired} row(s) changed.`);
     console.log('Admin login:   %s / %s', envString('SEED_ADMIN_EMAIL', 'admin@playtogether.local'), envString('SEED_ADMIN_PASSWORD', 'Admin@12345'));
     console.log('Charity login: %s / %s', envString('SEED_CHARITY_EMAIL', 'charity@playtogether.local'), envString('SEED_CHARITY_PASSWORD', 'Charity@12345'));
     if (summary.demoUsers > 0) {

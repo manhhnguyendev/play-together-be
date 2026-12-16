@@ -78,6 +78,13 @@
       "when": 1797262153249,
       "tag": "0010_image_size_and_thumb",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797347065282,
+      "tag": "0011_avatar_thumb",
+      "breakpoints": true
     }
   ]
 }

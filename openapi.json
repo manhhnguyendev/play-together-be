@@ -1517,6 +1517,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "The 20 uploads/minute ceiling on this route is spent. Uploads are throttled apart from ordinary reads because each accepted file is buffered and written to storage; the caller keeps the file and retries rather than losing the pick."
           }
         },
         "security": [
@@ -6932,6 +6935,11 @@
             "type": "string",
             "nullable": true
           },
+          "avatarThumbUrl": {
+            "type": "string",
+            "nullable": true,
+            "description": "Grid-sized copy of the avatar; fall back to `avatarUrl` when it is null"
+          },
           "city": {
             "type": "string",
             "nullable": true
@@ -7213,6 +7221,11 @@
           "avatarUrl": {
             "type": "string",
             "nullable": true
+          },
+          "avatarThumbUrl": {
+            "type": "string",
+            "nullable": true,
+            "description": "Grid-sized copy of the avatar; fall back to `avatarUrl` when it is null"
           },
           "city": {
             "type": "string",
@@ -9216,12 +9229,18 @@
           "avatarUrl": {
             "type": "string",
             "nullable": true
+          },
+          "avatarThumbUrl": {
+            "type": "string",
+            "nullable": true,
+            "description": "Grid-sized copy of the avatar; fall back to avatarUrl when it is null"
           }
         },
         "required": [
           "id",
           "name",
-          "avatarUrl"
+          "avatarUrl",
+          "avatarThumbUrl"
         ]
       },
       "RatingDto": {
@@ -9417,12 +9436,18 @@
           "avatarUrl": {
             "type": "string",
             "nullable": true
+          },
+          "avatarThumbUrl": {
+            "type": "string",
+            "nullable": true,
+            "description": "Grid-sized copy of the avatar; fall back to avatarUrl when it is null"
           }
         },
         "required": [
           "id",
           "name",
-          "avatarUrl"
+          "avatarUrl",
+          "avatarThumbUrl"
         ]
       },
       "ReportDto": {
@@ -9604,6 +9629,11 @@
             "type": "string",
             "nullable": true
           },
+          "avatarThumbUrl": {
+            "type": "string",
+            "nullable": true,
+            "description": "Grid-sized copy of the logo; fall back to `avatarUrl` when it is null"
+          },
           "information": {
             "type": "string",
             "nullable": true
@@ -9655,6 +9685,7 @@
           "userId",
           "organizationName",
           "avatarUrl",
+          "avatarThumbUrl",
           "information",
           "address",
           "email",
@@ -9698,12 +9729,18 @@
           "avatarUrl": {
             "type": "string",
             "nullable": true
+          },
+          "avatarThumbUrl": {
+            "type": "string",
+            "nullable": true,
+            "description": "Grid-sized copy of the avatar; fall back to avatarUrl when it is null"
           }
         },
         "required": [
           "id",
           "name",
-          "avatarUrl"
+          "avatarUrl",
+          "avatarThumbUrl"
         ]
       },
       "DonationView": {

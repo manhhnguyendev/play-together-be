@@ -1,6 +1,6 @@
 import 'dotenv/config';
-import { cpSync, rmSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { cpSync, existsSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { join, resolve, sep } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 
 /**
@@ -164,6 +164,10 @@ await expect(
   'ended after the slot',
 );
 
+// An open request must not have run out of its answer window. Measured live: the API's own scheduler
+// closes expired requests every 30s, so a snapshot taken between the deadline and that tick reports a row
+// here. Re-run before treating a single FAIL as corruption — only `db:audit` against a stopped API is a
+// consistent cut.
 await expect(
   'an open request still has time to be answered',
   `select count(*)::int as n from orders where status = 'PROPOSED' and respond_by <= now()`,
@@ -180,11 +184,14 @@ await expect(
 );
 
 await expect(
-  'money sits in escrow only while its session is still ahead or running',
+  'money sits in escrow only while its session can still be unwound',
+  // `DISPUTED` belongs here: the session ended but the payout is being reconciled, and an admin may
+  // still have to refund it. `ESCROW_ORDER_STATUSES` in the schema is the same list — this check
+  // disagreed with it and reported two correctly-held orders as out of step.
   `select count(*)::int as n from escrow_holds h
    join orders o on o.id = h.order_id
-   where (h.status = 'HELD' and o.status not in ('SCHEDULED','LIVE'))
-      or (h.status <> 'HELD' and o.status in ('SCHEDULED','LIVE','PROPOSED'))`,
+   where (h.status = 'HELD' and o.status not in ('SCHEDULED','LIVE','DISPUTED'))
+      or (h.status <> 'HELD' and o.status in ('SCHEDULED','LIVE','DISPUTED','PROPOSED'))`,
   'escrow state out of step with the order',
 );
 
@@ -223,12 +230,23 @@ await expect(
   'stored counter is stale',
 );
 
+/**
+ * A notice links to wherever the thing it announces lives. The services write five shapes
+ * (`src/modules/{orders,charity,admin,ratings}` grep for `referenceUrl:`): a session, a charity that took
+ * a donation, and three screens of the app itself. `reference_url` is nullable by design — the bell renders
+ * those without a link — so a null is not a fault. What is a fault is a path that resolves to nothing:
+ * the bell opens, and the person lands on a 404 with no way back.
+ */
 await expect(
-  'every notice points at a session that exists',
+  'every notice link resolves to a row or a screen the app has',
   `select count(*)::int as n from notifications nt
-   where nt.reference_url is null
-      or not exists (select 1 from orders o where '/orders/' || o.id = nt.reference_url)`,
-  'dangling notification',
+   where nt.reference_url is not null
+     and not (
+       exists (select 1 from orders o where nt.reference_url = '/orders/' || o.id)
+       or exists (select 1 from charities c where nt.reference_url = '/charities/' || c.id)
+       or nt.reference_url in ('/users/me', '/feedback/me', '/charity/me/withdrawals')
+     )`,
+  'notification link matches no route the services write',
 );
 
 await expect(
@@ -257,6 +275,84 @@ await expect(
    ) o on o.day = date_trunc('day', d.day)
    where coalesce(o.n, 0) = 0`,
   'a day with no sessions',
+);
+
+/**
+ * SQL can prove the ledger balances; it cannot say whether the bytes a row points at are still on disk.
+ * A picture whose file vanished renders as a broken image with no error anywhere, and the reverse — a
+ * file no row references — is storage that grows forever. Both directions are checked here because the
+ * delete path added this release touches both.
+ */
+const uploadRoot = resolve(process.cwd(), process.env.UPLOAD_DIR ?? 'uploads');
+const localKey = (url) => {
+  const match = /^\/uploads\/(.+)$/.exec(url ?? '');
+  return match ? decodeURIComponent(match[1]) : null;
+};
+
+const imageRefs = await db.query(`
+  select 'gallery' as kind, url as ref from user_images
+  union all select 'gallery-thumb', thumb_url from user_images where thumb_url is not null
+  union all select 'avatar', avatar_url from users where avatar_url is not null
+  union all select 'avatar-thumb', avatar_thumb_url from users where avatar_thumb_url is not null
+  union all select 'charity-avatar', avatar_url from charities where avatar_url is not null
+  union all select 'charity-avatar-thumb', avatar_thumb_url from charities where avatar_thumb_url is not null
+`);
+
+let missing = 0;
+let externalRefs = 0;
+const referencedKeys = new Set();
+for (const row of imageRefs.rows) {
+  const key = localKey(row.ref);
+  if (!key) {
+    externalRefs += 1;
+    continue;
+  }
+  referencedKeys.add(key);
+  if (!existsSync(join(uploadRoot, key))) {
+    missing += 1;
+    console.log(`      missing file: ${row.kind} -> ${row.ref}`);
+  }
+}
+const localRefs = imageRefs.rows.length - externalRefs;
+console.log(`${missing === 0 ? 'PASS' : 'FAIL'}  every stored /uploads picture exists on disk (${localRefs} local refs, ${externalRefs} external, ${missing} missing)`);
+if (missing > 0) failures += 1;
+
+// A `size` of zero means the row predates the column. That is drift the quota reader repairs the next
+// time its owner adds a picture, so it only becomes a real fault when the bytes it should have measured
+// are gone as well.
+const unmeasured = await db.query(`
+  select url from user_images
+  where url like '/uploads/%' and url not like '/uploads/seed/%' and size = 0
+`);
+const unmeasuredMissing = unmeasured.rows.filter((row) => !existsSync(join(uploadRoot, localKey(row.url))));
+console.log(
+  `${unmeasuredMissing.length === 0 ? 'PASS' : 'FAIL'}  every unmeasured picture still has bytes to measure` +
+    ` (${unmeasured.rows.length - unmeasuredMissing.length} of ${unmeasured.rows.length} repaired on next upload` +
+    `${unmeasuredMissing.length ? `, ${unmeasuredMissing.length} with no file behind them` : ''})`,
+);
+if (unmeasuredMissing.length > 0) failures += 1;
+
+// `uploads/seed` is committed artwork the seeder shares across accounts, not user storage, so it is
+// excluded from the leftover sweep. Everything else under the upload root should belong to a row.
+const orphanFiles = [];
+let orphanBytes = 0;
+const sweep = (dir) => {
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) {
+      sweep(full);
+      continue;
+    }
+    const key = full.slice(uploadRoot.length + 1).split(sep).join('/');
+    if (key.startsWith('seed/') || referencedKeys.has(key)) continue;
+    orphanFiles.push(key);
+    orphanBytes += statSync(full).size;
+  }
+};
+if (existsSync(uploadRoot)) sweep(uploadRoot);
+console.log(
+  `WARN  ${orphanFiles.length} uploaded file(s) no row references (${orphanBytes.toLocaleString('vi-VN')} bytes) —` +
+    ' the background sweep frees these once they pass ORPHAN_UPLOAD_TTL_HOURS',
 );
 
 const summary = await db.query(`

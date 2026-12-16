@@ -20,6 +20,14 @@ export interface StoredImage {
   thumbnailSize: number;
 }
 
+export interface StorageObject {
+  /** Driver-relative key, in the same shape `StoredImage.key` returns. */
+  key: string;
+  bytes: number;
+  /** Last write the storage reports for those bytes. */
+  updatedAt: Date;
+}
+
 export interface ImageStorage {
   /** Rejects with a typed AppError when the part is missing, oversized, or not really an image. */
   saveImage(file: UploadedImage | undefined): Promise<StoredImage>;
@@ -39,4 +47,26 @@ export interface ImageStorage {
    * with the URL they stored, because a row written before the copy existed simply has nothing to show.
    */
   thumbnailUrlFor(url: string): Promise<string | null>;
+
+  /**
+   * `thumbnailUrlFor`, but making the copy first when the original is on this storage and worth one.
+   * Pictures stored before the copy existed — and anything written by a path that bypasses `saveImage`,
+   * like the seeder — need this to reach the same state as a fresh upload. Idempotent: an existing copy
+   * is returned untouched, and a picture that gains nothing from one answers null without writing.
+   */
+  ensureThumbnail(url: string): Promise<string | null>;
+
+  /**
+   * The objects this driver holds that it could itself have written — keys in `saveImage`'s shape. Art the
+   * seeder shares across accounts lives outside that shape and is deliberately absent, because a sweep
+   * reading this list is allowed to delete from it.
+   */
+  listObjects(): Promise<StorageObject[]>;
+
+  /**
+   * Frees exactly the bytes behind one key from `listObjects`, and nothing else. The sweep needs this
+   * narrower shape because a picture and its grid copy can be referenced by different rows: deleting a
+   * URL would take its sibling with it.
+   */
+  deleteObject(key: string): Promise<void>;
 }

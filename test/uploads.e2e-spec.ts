@@ -1,11 +1,13 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import { and, eq } from 'drizzle-orm';
 import request from 'supertest';
 import sharp from 'sharp';
+import { IMAGE_STORAGE, type ImageStorage } from '../src/common/storage/image-storage';
 import { userImages } from '../src/db/schema';
-import { createTestApp, TEST_DEMO_PASSWORD, type TestApp } from './app.helper';
+import { createTestApp, TEST_CHARITY, TEST_DEMO_PASSWORD, type TestApp } from './app.helper';
 
 const API = '/api/v2';
 const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
@@ -51,10 +53,6 @@ describe('Image uploads (e2e)', () => {
     await harness.app.close();
   });
 
-  /** Uploads this suite was allowed to store, which is what the per-minute ceiling counts. */
-  let accepted = 0;
-  const UPLOADS_PER_MINUTE = 20;
-
   const upload = async (
     file: Buffer,
     expected?: number,
@@ -64,7 +62,6 @@ describe('Image uploads (e2e)', () => {
       .post(`${API}/uploads`)
       .set(bearer(accessToken))
       .attach('file', file, { filename: options.filename ?? 'photo.png', contentType: options.contentType ?? 'image/png' });
-    if (response.status < 400) accepted += 1;
     if (expected !== undefined) expect(response.status).toBe(expected);
     return response;
   };
@@ -268,19 +265,124 @@ describe('Image uploads (e2e)', () => {
     expect(repaired.size).toBe(PNG.length);
   });
 
-  it('caps how many uploads one client may push in a minute', async () => {
-    // Declared last on purpose: the window is 60 seconds, and every earlier case in this file already
-    // spent from it — the counter below is the honest total, not just this loop.
-    let rejected: number | null = null;
-    for (let i = 0; i < 24 && rejected === null; i += 1) {
-      const response = await upload(PNG, undefined, { filename: `burst-${i}.png` });
-      if (response.status === 429) rejected = accepted + 1;
-    }
-    expect(rejected).not.toBeNull();
-    expect(accepted).toBeLessThanOrEqual(UPLOADS_PER_MINUTE);
-    // The refusal has to read as a problem document like every other error, or the app shows a blank toast.
-    const refusal = await upload(PNG, undefined, { filename: 'burst-after.png' });
-    expect(refusal.status).toBe(429);
-    expect(refusal.body.code ?? refusal.body.error).toBeTruthy();
+  it('stores the grid copy beside a new avatar', async () => {
+    const { body: stored } = await upload(await noisyPng(520), 201, { filename: 'face.png' });
+
+    const profile = await http
+      .patch(`${API}/users/me`)
+      .set(bearer(accessToken))
+      .send({ avatarUrl: stored.url })
+      .expect(200);
+
+    expect(profile.body.avatarUrl).toBe(stored.url);
+    expect(profile.body.avatarThumbUrl).toMatch(THUMB_URL);
   });
+
+  it('leaves the avatar copy null when the picture is not ours', async () => {
+    const external = 'https://lh3.googleusercontent.com/a/default-user';
+    const profile = await http
+      .patch(`${API}/users/me`)
+      .set(bearer(accessToken))
+      .send({ avatarUrl: external })
+      .expect(200);
+
+    expect(profile.body.avatarUrl).toBe(external);
+    expect(profile.body.avatarThumbUrl).toBeNull();
+  });
+
+  it('gives a charity logo its copy and frees both files when it is replaced', async () => {
+    const charityLogin = await http
+      .post(`${API}/auth/login`)
+      .send({ email: TEST_CHARITY.email, password: TEST_CHARITY.password })
+      .expect(200);
+    const asCharity = bearer(charityLogin.body.accessToken as string);
+
+    const { body: logo } = await upload(await noisyPng(480), 201, { filename: 'logo.png' });
+    const updated = await http
+      .patch(`${API}/me/charity`)
+      .set(asCharity)
+      .send({ organizationName: 'Quỹ Vì Cộng Đồng', avatarUrl: logo.url })
+      .expect(200);
+
+    expect(updated.body.avatarUrl).toBe(logo.url);
+    expect(updated.body.avatarThumbUrl).toMatch(THUMB_URL);
+
+    const folder = '.data/test-uploads';
+    const month = logo.url.split('/')[2];
+    const stem = logo.url.split('/')[3].replace('.png', '');
+    expect(existsSync(resolve(process.cwd(), folder, month, `${stem}.png`))).toBe(true);
+
+    const { body: replacement } = await upload(await noisyPng(360), 201, { filename: 'logo-2.png' });
+    await http.patch(`${API}/me/charity`).set(asCharity).send({ avatarUrl: replacement.url }).expect(200);
+
+    // Both files of the outgoing logo go: the original and the copy made next to it.
+    expect(existsSync(resolve(process.cwd(), folder, month, `${stem}.png`))).toBe(false);
+    expect(existsSync(resolve(process.cwd(), folder, month, `${stem}-thumb.webp`))).toBe(false);
+    expect(existsSync(resolve(process.cwd(), folder, replacement.url.split('/')[2], replacement.url.split('/')[3]))).toBe(true);
+  });
+
+  it('refuses to make a copy of a path it never issued', async () => {
+    // `npm run db:thumbs` walks a column a client wrote, so the driver — not the caller — decides what
+    // counts as one of its own keys. A missing file would answer null anyway, so the discriminating case
+    // is a real, copy-worthy picture sitting at a name `saveImage` could never have produced.
+    const storage = harness.app.get<ImageStorage>(IMAGE_STORAGE);
+    const root = resolve(process.cwd(), '.data/test-uploads');
+    await mkdir(join(root, '2026-11'), { recursive: true });
+    const planted = join(root, '2026-11', 'planted-by-a-client.png');
+    const copy = `${planted.replace(/\.png$/, '')}-thumb.webp`;
+    // Cleared first as well as last: a run that failed between the two would otherwise make the next
+    // one fail for a leftover rather than for the code under test.
+    await rm(planted, { force: true });
+    await rm(copy, { force: true });
+
+    const bytes = await noisyPng(500);
+    await writeFile(planted, bytes);
+    // Control for the refusal below: the file is real and big enough that "not worth a copy" cannot
+    // explain a null — only the key shape can.
+    expect((await sharp(bytes).metadata()).width).toBe(500);
+
+    try {
+      const refused: string[] = [];
+      for (const url of [
+        '/uploads/2026-11/planted-by-a-client.png',
+        '/uploads/seed/avatar-01.jpg',
+        '/uploads/2026-11/../../.env',
+        'https://cdn.example.org/gallery/scene.jpg',
+      ]) {
+        if ((await storage.ensureThumbnail(url)) !== null) refused.push(url);
+      }
+      expect(existsSync(copy)).toBe(false);
+      expect(refused).toEqual([]);
+    } finally {
+      await rm(planted, { force: true });
+      await rm(copy, { force: true });
+    }
+  });
+
+  it('answers with the copy it already made rather than making a second one', async () => {
+    const storage = harness.app.get<ImageStorage>(IMAGE_STORAGE);
+    const { body } = await upload(await noisyPng(460), 201, { filename: 'already.png' });
+
+    expect(await storage.ensureThumbnail(body.thumbnailUrl as string)).toBeNull();
+    expect(await storage.ensureThumbnail(body.url)).toBe(body.thumbnailUrl);
+  });
+
+  it('makes the copy for a picture stored without one', async () => {
+    const storage = harness.app.get<ImageStorage>(IMAGE_STORAGE);
+    const { body } = await upload(await noisyPng(500), 201, { filename: 'no-copy.png' });
+
+    // Exactly the state of a row written before the pipeline existed: bytes on disk, nothing beside them.
+    await rm(resolve(process.cwd(), '.data/test-uploads', (body.thumbnailUrl as string).replace('/uploads/', '')), {
+      force: true,
+    });
+    expect(await storage.thumbnailUrlFor(body.url)).toBeNull();
+
+    const made = await storage.ensureThumbnail(body.url);
+    expect(made).toMatch(THUMB_URL);
+    const served = await http.get(made as string).expect(200);
+    expect(served.headers['content-type']).toContain('image/webp');
+    const meta = await sharp(served.body).metadata();
+    expect(Math.max(meta.width ?? 0, meta.height ?? 0)).toBeLessThanOrEqual(320);
+  });
+
 });

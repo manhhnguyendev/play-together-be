@@ -8,6 +8,7 @@ export function toUserSummary(user: User, options: { includeEmail?: boolean } = 
     name: user.name,
     ...(options.includeEmail ? { email: user.email } : {}),
     avatarUrl: user.avatarUrl,
+    avatarThumbUrl: user.avatarThumbUrl ?? null,
     city: user.city,
     gender: user.gender,
     bio: user.bio,

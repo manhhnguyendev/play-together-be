@@ -36,6 +36,8 @@ export const users = pgTable(
     city: varchar('city', { length: 100 }),
     gender: genderEnum('gender').notNull().default('OTHER'),
     avatarUrl: text('avatar_url'),
+    /** Grid-sized copy of `avatarUrl`, written by the storage driver, never by the client. */
+    avatarThumbUrl: text('avatar_thumb_url'),
     bio: text('bio'),
     status: userStatusEnum('status').notNull().default('ONLINE'),
     isActive: boolean('is_active').notNull().default(true),

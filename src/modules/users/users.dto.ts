@@ -299,6 +299,12 @@ export class UserSummary {
   @ApiPropertyOptional({ nullable: true })
   avatarUrl: string | null;
 
+  @ApiPropertyOptional({
+    nullable: true,
+    description: 'Grid-sized copy of the avatar; fall back to `avatarUrl` when it is null',
+  })
+  avatarThumbUrl: string | null;
+
   @ApiPropertyOptional({ nullable: true })
   city: string | null;
 

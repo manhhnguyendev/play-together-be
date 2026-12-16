@@ -17,6 +17,8 @@
     "db:seed": "tsx src/db/seed-cli.ts",
     "db:bulk": "tsx src/db/bulk-sample-cli.ts",
     "db:avatars": "tsx src/db/seed-avatars.ts",
+    "db:thumbs": "tsx src/db/backfill-thumbs-cli.ts",
+    "db:stats": "tsx src/db/recompute-stats-cli.ts",
     "db:reset": "node scripts/reset-db.mjs",
     "db:audit": "node scripts/audit-demo-data.mjs",
     "openapi:export": "node scripts/export-openapi.mjs",

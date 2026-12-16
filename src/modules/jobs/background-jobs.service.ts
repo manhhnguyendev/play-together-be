@@ -2,6 +2,7 @@ import { Injectable, Logger, OnApplicationShutdown, OnModuleInit } from '@nestjs
 import { ConfigService } from '@nestjs/config';
 import { TokenService } from '../../common/security/token.service';
 import { OrdersService } from '../orders/orders.service';
+import { OrphanSweepService } from '../uploads/orphan-sweep.service';
 import { WalletService } from '../wallet/wallet.service';
 
 /**
@@ -20,6 +21,7 @@ export class BackgroundJobs implements OnModuleInit, OnApplicationShutdown {
     private readonly orders: OrdersService,
     private readonly wallet: WalletService,
     private readonly tokens: TokenService,
+    private readonly orphanUploads: OrphanSweepService,
   ) {}
 
   onModuleInit(): void {
@@ -66,6 +68,8 @@ export class BackgroundJobs implements OnModuleInit, OnApplicationShutdown {
             `completed=${result.completed} released=${result.released}`,
         );
       }
+      // Sweeping reads every stored picture, so it runs on its own slower cadence inside the same tick.
+      await this.orphanUploads.sweepIfDue();
     } catch (error) {
       this.logger.error(`Background job tick failed: ${(error as Error).message}`, (error as Error).stack);
     } finally {

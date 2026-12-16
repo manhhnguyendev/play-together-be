@@ -25,13 +25,15 @@ import type {
   ResolveViolationDto,
 } from './ratings.dto';
 
-type PartyRow = { id: string; name: string; avatarUrl: string | null };
+type PartyRow = { id: string; name: string; avatarUrl: string | null; avatarThumbUrl?: string | null };
 
 const raterTable = alias(users, 'rater');
 const rateeTable = alias(users, 'ratee');
 
 const authorOf = (row: PartyRow | null): RatingAuthor | null =>
-  row ? { id: row.id, name: row.name, avatarUrl: row.avatarUrl } : null;
+  row
+    ? { id: row.id, name: row.name, avatarUrl: row.avatarUrl, avatarThumbUrl: row.avatarThumbUrl ?? null }
+    : null;
 
 @Injectable()
 export class RatingsService {
@@ -131,6 +133,7 @@ export class RatingsService {
           raterId: raterTable.id,
           raterName: raterTable.name,
           raterAvatar: raterTable.avatarUrl,
+          raterThumb: raterTable.avatarThumbUrl,
         })
         .from(ratings)
         .innerJoin(raterTable, eq(raterTable.id, ratings.raterId))
@@ -145,7 +148,7 @@ export class RatingsService {
       rows.map((row) =>
         this.map(
           row.rating,
-          { id: row.raterId, name: row.raterName, avatarUrl: row.raterAvatar },
+          { id: row.raterId, name: row.raterName, avatarUrl: row.raterAvatar, avatarThumbUrl: row.raterThumb },
           null,
         ),
       ),
@@ -212,9 +215,11 @@ export class RatingsService {
           raterId: raterTable.id,
           raterName: raterTable.name,
           raterAvatar: raterTable.avatarUrl,
+          raterThumb: raterTable.avatarThumbUrl,
           rateeId: rateeTable.id,
           rateeName: rateeTable.name,
           rateeAvatar: rateeTable.avatarUrl,
+          rateeThumb: rateeTable.avatarThumbUrl,
         })
         .from(ratings)
         .innerJoin(raterTable, eq(raterTable.id, ratings.raterId))
@@ -230,8 +235,8 @@ export class RatingsService {
       rows.map((row) =>
         this.map(
           row.rating,
-          { id: row.raterId, name: row.raterName, avatarUrl: row.raterAvatar },
-          { id: row.rateeId, name: row.rateeName, avatarUrl: row.rateeAvatar },
+          { id: row.raterId, name: row.raterName, avatarUrl: row.raterAvatar, avatarThumbUrl: row.raterThumb },
+          { id: row.rateeId, name: row.rateeName, avatarUrl: row.rateeAvatar, avatarThumbUrl: row.rateeThumb },
         ),
       ),
       total?.value ?? 0,
@@ -317,7 +322,7 @@ export class RatingsService {
   ): Promise<{ rater: PartyRow | null; ratee: PartyRow | null }> {
     const ids = raterId === rateeId ? [raterId] : [raterId, rateeId];
     const rows = await executor
-      .select({ id: users.id, name: users.name, avatarUrl: users.avatarUrl })
+      .select({ id: users.id, name: users.name, avatarUrl: users.avatarUrl, avatarThumbUrl: users.avatarThumbUrl })
       .from(users)
       .where(inArray(users.id, ids));
     const byId = new Map(rows.map((row) => [row.id, row]));
@@ -341,9 +346,11 @@ export class RatingsService {
         raterId: raterTable.id,
         raterName: raterTable.name,
         raterAvatar: raterTable.avatarUrl,
+        raterThumb: raterTable.avatarThumbUrl,
         rateeId: rateeTable.id,
         rateeName: rateeTable.name,
         rateeAvatar: rateeTable.avatarUrl,
+        rateeThumb: rateeTable.avatarThumbUrl,
       })
       .from(ratings)
       .innerJoin(raterTable, eq(raterTable.id, ratings.raterId))
@@ -354,16 +361,16 @@ export class RatingsService {
     return rows.map((row) =>
       this.map(
         row.rating,
-        { id: row.raterId, name: row.raterName, avatarUrl: row.raterAvatar },
-        { id: row.rateeId, name: row.rateeName, avatarUrl: row.rateeAvatar },
+        { id: row.raterId, name: row.raterName, avatarUrl: row.raterAvatar, avatarThumbUrl: row.raterThumb },
+        { id: row.rateeId, name: row.rateeName, avatarUrl: row.rateeAvatar, avatarThumbUrl: row.rateeThumb },
       ),
     );
   }
 
   private map(
     rating: Rating,
-    rater: { id: string; name: string; avatarUrl: string | null } | null,
-    ratee: { id: string; name: string; avatarUrl: string | null } | null,
+    rater: PartyRow | null,
+    ratee: PartyRow | null,
   ): RatingDto {
     return {
       id: rating.id,

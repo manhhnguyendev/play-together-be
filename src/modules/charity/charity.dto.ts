@@ -211,6 +211,12 @@ export class CharityView {
   @ApiProperty({ nullable: true })
   avatarUrl: string | null;
 
+  @ApiProperty({
+    nullable: true,
+    description: 'Grid-sized copy of the logo; fall back to `avatarUrl` when it is null',
+  })
+  avatarThumbUrl: string | null;
+
   @ApiProperty({ nullable: true })
   information: string | null;
 
@@ -251,6 +257,9 @@ export class DonationDonor {
 
   @ApiProperty({ nullable: true })
   avatarUrl: string | null;
+
+  @ApiProperty({ nullable: true, description: 'Grid-sized copy of the avatar; fall back to avatarUrl when it is null' })
+  avatarThumbUrl: string | null;
 }
 
 export class DonationView {

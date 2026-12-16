@@ -210,6 +210,7 @@ setting back to its default.
 | `npm run db:seed` | Seed configs, catalog and demo data (idempotent) |
 | `npm run db:bulk` | Build the standard seed into a ~5,000-row all-feature sample (`SEED_TARGET_ROWS`) |
 | `npm run db:avatars` | Give records without a picture one of the `uploads/seed/` avatars, matched to gender (API must be stopped) |
+| `npm run db:thumbs` | Make the missing 320px copies for pictures already stored before the copy existed (API must be stopped) |
 | `npm run db:reset` | Delete only the local `.data` database directory |
 | `npm run db:audit` | Re-derive wallets, escrow, payouts, counters and notices from a snapshot of the cluster |
 | `npm run openapi:export` | Write `openapi.json` from a running server (`OPENAPI_URL` overrides the source) |
@@ -491,6 +492,20 @@ both files, and only once no other row shows the same URL.
 the row when the account's stored bytes would pass `MAX_USER_STORE_MB` → `422 storage_quota_exceeded`. URLs
 this server does not host cost nothing and are not counted.
 
+`users.avatar_thumb_url`, `charities.avatar_thumb_url` and `user_images.thumb_url` hold the grid copy the
+driver made, resolved from storage at write time and never accepted from the client: the copy a caller
+names may not exist, and a URL is a writable field. `npm run db:thumbs` fills those columns for pictures
+stored before the copy existed, and only for keys the driver itself issued — the `uploads/seed/` artwork is
+already inside the 320px box, and a client-named path stays unreachable, which is the same guard that stops
+a stored URL from walking out of the upload root.
+
+An upload is written before its caller stores the URL, so a screen left halfway through leaves bytes that
+still count against that account's quota. The background jobs sweep those: every key the driver issued that
+no row names in `users.avatar_url/avatar_thumb_url`, `charities.avatar_url/avatar_thumb_url` or
+`user_images.url/thumb_url`, and older than `ORPHAN_UPLOAD_TTL_HOURS` (default 24h; `0` disables the sweep),
+checked once per `ORPHAN_SWEEP_MINUTES`. Files inside the grace window are kept because they usually belong
+to a request someone is still typing, and `uploads/seed/` is never listed, so shared artwork cannot be swept.
+
 `GET /uploads/*` is served before the router registers, with `Cross-Origin-Resource-Policy:
 cross-origin` (the app, the web build and the admin console are different origins) and a one-day
 `Cache-Control`. The directory is git-ignored except `uploads/seed/`, which holds the demo avatars
@@ -606,6 +621,9 @@ list; the important ones:
 | `UPLOAD_DIR` | `uploads` | Where `POST /uploads` writes, and what `/uploads/*` serves |
 | `MAX_UPLOAD_MB` | `5` | Largest accepted image; larger files are rejected before they hit the disk |
 | `MAX_USER_STORE_MB` | `50` | Total bytes one account may keep in its gallery |
+| `UPLOADS_PER_MINUTE` | `20` | Ceiling for `POST /uploads` alone; exceeding it answers `429` |
+| `ORPHAN_UPLOAD_TTL_HOURS` | `24` | Age at which an unreferenced upload is swept; `0` disables the sweep |
+| `ORPHAN_SWEEP_MINUTES` | `60` | How often the sweep runs inside the background tick |
 | `CORS_ORIGINS` | `*` | Comma-separated origins, or `*` |
 | `GOOGLE_CLIENT_ID` | empty | Enables Google sign-in when set; the ID token's `aud` must match it |
 | `GOOGLE_ANDROID_CLIENT_ID` / `GOOGLE_IOS_CLIENT_ID` | empty | Extra accepted audiences, for a native sign-in library or the Android client flow |
